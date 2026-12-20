@@ -1,0 +1,81 @@
+name: Link preview image
+
+on:
+  push:
+    paths:
+      - ".github/workflows/social-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Add link preview tags
+        run: |
+          python - <<'EOF'
+          import pathlib
+          p = pathlib.Path("index.html")
+          s = p.read_text(encoding="utf-8")
+          if "og:image" not in s:
+              url = "https://rohan-peddoddi.github.io/"
+              desc = "Engineering portfolio of Rohan Roy Peddoddi, design and mechanical lead for FIRST Robotics Team 2506."
+              tags = "\n".join([
+                  '<meta property="og:type" content="website">',
+                  '<meta property="og:url" content="' + url + '">',
+                  '<meta property="og:title" content="Rohan Roy Peddoddi – Engineering Portfolio">',
+                  '<meta property="og:description" content="' + desc + '">',
+                  '<meta property="og:image" content="' + url + 'preview.png">',
+                  '<meta property="og:image:width" content="1200">',
+                  '<meta property="og:image:height" content="627">',
+                  '<meta property="og:image:alt" content="Rohan Roy Peddoddi engineering portfolio with a CAD render of the FRC Team 2506 robot">',
+                  '<meta name="twitter:card" content="summary_large_image">',
+                  '<meta name="twitter:image" content="' + url + 'preview.png">',
+              ])
+              s = s.replace("</title>", "</title>\n" + tags, 1)
+              p.write_text(s, encoding="utf-8")
+          EOF
+
+      - name: Screenshot the hero section
+        run: |
+          python - <<'EOF'
+          import asyncio, os
+          from playwright.async_api import async_playwright
+          async def main():
+              async with async_playwright() as p:
+                  b = await p.chromium.launch()
+                  pg = await b.new_page(viewport={"width": 1200, "height": 627}, device_scale_factor=1)
+                  await pg.goto("file://" + os.path.abspath("index.html"), wait_until="load")
+                  await pg.evaluate("document.fonts.ready")
+                  await pg.wait_for_timeout(3000)
+                  await pg.screenshot(path="preview.png")
+                  await b.close()
+          asyncio.run(main())
+          EOF
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html preview.png
+          git commit -m "Add link preview image" || echo "Nothing to commit"
+          git push
+
+      - name: Rebuild GitHub Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
